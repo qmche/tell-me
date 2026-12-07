@@ -1,0 +1,102 @@
+@font-face {
+  font-family: "Redaction50-Regular";
+  src: url("Redaction50-Regular.ttf");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "Redaction50-Italic";
+  src: url("Redaction50-Italic.ttf");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "Redaction50-Bold";
+  src: url("Redaction50-Bold.ttf");
+  font-weight: 400;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  /* phones: no scrolling, zooming, pull-to-refresh or text selection */
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  background-color: #1515a2;
+  font-family: "Redaction50-Regular", Helvetica, Arial;
+}
+
+canvas {
+  display: block;
+}
+
+/* The mascot: where its center sits and how tall it is */
+.mascot {
+  top: 30%;
+  height: 40%;
+}
+
+/* What the mascot says */
+.prompt {
+  color: #f0f0f0;
+  font-size: 50px;
+  font-weight: 400;
+  top: 60%;            /* distance from the top of the screen */
+}
+
+/* When the mascot shouts */
+.shout {
+  color: #f0f0f0;
+  font-family: "Redaction50-Bold", Helvetica, Arial;
+  font-weight: 400;
+}
+
+/* Your reply: the chosen option, typed secret, and the heart */
+.reply {
+  color: #ffccf1;
+  font-family: "Redaction50-Italic", Helvetica, Arial;
+  font-size: 50px;
+  font-weight: 400;
+}
+
+/* The reply options */
+.choice {
+  color: #f0f0f0;
+  font-family: "Redaction50-Italic", Helvetica, Arial;
+  font-size: 25px;
+  font-weight: 400;
+}
+
+/* underline + number color when hovering an option */
+.choice-hover {
+  color: #ffccf1;
+}
+
+/* the 1 / 2 / 3 next to each option (display: none to hide) */
+.number {
+  color: #c1d6e1;
+  display: block;
+}
+
+/* the small "Reply" label (display: none to hide) */
+.label {
+  color: #c1d6e1;
+  display: block;
+}
+
+/* small helper text, e.g. "click or press space to begin again" */
+.hint {
+  color: #c1d6e1;
+  display: block;
+}
