@@ -98,6 +98,10 @@ const TREE = {
 
 const VOICE_FILE = "voice.mp3"; // the voice message, after "Yes, you're talking."
 const VOICE_VOLUME = 1;
+const TEXT_MAX_GROW = 1.8;       // how much bigger text gets on large monitors
+const PROMPT_MIN_PHONE = 28;     // the creature's words on a phone (px)
+const CHOICE_MIN_PHONE = 20;     // the reply options on a phone (px)
+const SMALL_TEXT_PHONE = 1.35;   // hints and buttons on a phone (× their laptop size)
 let voiceSeconds = 8;            // becomes the recording's length once it loads
 
 // colors used by effects (text colors live in style.css)
@@ -117,7 +121,7 @@ const MASCOT = {
 // ------------------------------------------------------------
 let bodyImg, eyeLImg, eyeRImg, mouthImg;
 let S = {}; // style values, read from style.css
-let PFS, choiceFS, cx, M, speechY, choicesY, floorY, mY, mH, mW;
+let PFS, choiceFS, UI = 1, cx, M, speechY, choicesY, floorY, mY, mH, mW;
 
 // conversation state
 let nodeId, node, lineIdx, lineOpt, tLineEnd = 0, talkUntil = 0;
@@ -327,9 +331,15 @@ function strokeRGB(c, a = 1) { stroke(c[0], c[1], c[2], 255 * a); }
 
 function layout() {
   M = max(16, width * 0.06);
-  const shrink = min(1, width / 1150); // sizes in style.css are for large screens
-  PFS = max(20, S.prompt.size * shrink);
-  choiceFS = max(min(15, S.choice.size), S.choice.size * shrink);
+  // TEXT SIZE — sizes in style.css are for a 1280×800 laptop screen.
+  // Bigger monitors scale everything up (to TEXT_MAX_GROW); small screens shrink it,
+  // but never below the minimums, and long lines wrap instead of getting tiny.
+  const shrink = min(1, width / 1150);
+  const grow = constrain(min(width / 1280, height / 800), 1, TEXT_MAX_GROW);
+  const phoneSize = width < 700;
+  PFS = max(phoneSize ? PROMPT_MIN_PHONE : 20, S.prompt.size * shrink * grow);
+  choiceFS = max(phoneSize ? CHOICE_MIN_PHONE : min(15, S.choice.size), S.choice.size * shrink * grow);
+  UI = phoneSize ? SMALL_TEXT_PHONE : grow; // hints, labels, buttons
   cx = width / 2;
   speechY = height * S.prompt.y;
   choicesY = speechY + PFS * 1.05;
@@ -353,6 +363,55 @@ function fitSize(str, role, want) {
   useWeight(role);
   textSize(100);
   return min(want, ((width - 2 * M) * 100) / max(1, textWidth(str)));
+}
+
+// Break text into lines that fit the screen at `want` px. Only shrinks if a
+// single word is too wide. Returns { size, lines: [{ str, start }] }.
+function wrapText(str, role, want, maxLines = 4) {
+  useWeight(role);
+  const full = width - 2 * M;
+  // greedy line breaking at a given width
+  const breakAt = (room) => {
+    const lines = [];
+    let cur = "", curStart = 0, pos = 0, tooWide = false;
+    for (const word of str.split(" ")) {
+      const test = cur ? cur + " " + word : word;
+      if (cur && textWidth(test) > room) { lines.push({ str: cur, start: curStart }); cur = word; curStart = pos; }
+      else cur = test;
+      if (textWidth(word) > room) tooWide = true;
+      pos += word.length + 1;
+    }
+    lines.push({ str: cur, start: curStart });
+    return { lines, tooWide };
+  };
+  let size = want;
+  for (let tries = 0; tries < 30; tries++) {
+    textSize(size);
+    const r = breakAt(full);
+    if (!r.tooWide && r.lines.length <= maxLines) {
+      if (r.lines.length === 1) return { size, lines: r.lines };
+      // even out the lines (no lonely last word): narrowest width with the same line count
+      let lo = full * 0.3, hi = full;
+      for (let k = 0; k < 14; k++) {
+        const mid = (lo + hi) / 2, t = breakAt(mid);
+        if (!t.tooWide && t.lines.length === r.lines.length) hi = mid; else lo = mid;
+      }
+      return { size, lines: breakAt(hi).lines };
+    }
+    size *= 0.92;
+  }
+  return { size, lines: [{ str, start: 0 }] };
+}
+// Letters for a wrapped block. The LAST line sits at y and the others stack
+// above it (so nothing collides with the answers below), unless down = true.
+function blockLetters(str, role, want, y, down = false) {
+  const { size, lines } = wrapText(str, S[role], want);
+  const lh = size * 1.15, out = [];
+  lines.forEach((ln, k) => {
+    const ly = down ? y + k * lh : y - (lines.length - 1 - k) * lh;
+    for (const L of lineLetters(ln.str, size, ly, role)) { L.i += ln.start; out.push(L); }
+  });
+  return out;
 }
 
 // Split a line into letters. Each letter is positioned by its CENTER.
@@ -409,24 +468,27 @@ function nextLine() {
   if (lineOpt.quake) quake = lineOpt.quake;
   retire(speechL);
   const role = lineOpt.role || "prompt";
-  const size = fitSize(lineOpt.text, S[role], PFS * (lineOpt.mul || 1));
   const now = millis(), sp = lineOpt.speed || 45;
-  speechL = lineLetters(lineOpt.text, size, lineY(lineOpt), role);
+  speechL = speechLetters(lineOpt, role);
   for (const L of speechL) { L.appear = now + 280 + L.i * sp; L.a = 0; L.shake = lineOpt.shake || 0; }
   talkUntil = now + 280 + lineOpt.text.length * sp;
   tLineEnd = talkUntil + (lineOpt.hold === undefined ? 750 : lineOpt.hold);
   phase = "saying";
 }
 
+function speechLetters(opt, role) {
+  const y = lineY(opt), want = PFS * (opt.mul || 1);
+  // lines at the top of the screen grow downward, the rest grow upward
+  return blockLetters(opt.text, role, want, y, !!opt.top);
+}
 function lineY(opt) { return opt.top ? fieldSayY() : opt.mid ? height * 0.5 : speechY; }
 
 // rebuild the current line after a resize or a font load
 function relayLine() {
   if (!speechL.length || !lineOpt) return;
   const role = lineOpt.role || "prompt";
-  const size = fitSize(lineOpt.text, S[role], PFS * (lineOpt.mul || 1));
   const old = speechL;
-  speechL = lineLetters(lineOpt.text, size, lineY(lineOpt), role);
+  speechL = speechLetters(lineOpt, role);
   speechL.forEach((L, j) => { if (old[j]) { L.appear = old[j].appear; L.a = old[j].a; L.shake = old[j].shake; } });
 }
 
@@ -827,7 +889,7 @@ function drawHint(now) {
   if (hintAlpha < 0.01) return;
   noStroke();
   useWeight(S.hint);
-  textSize(13);
+  textSize(13 * UI);
   textAlign(CENTER, TOP);
   fillRGB(S.hint.color, hintAlpha);
   text(IS_TOUCH ? "tap to begin again" : "click or press space to begin again", width / 2, M * 0.4);
@@ -837,35 +899,37 @@ function drawHint(now) {
 // THE SECRET — typed text is swallowed, never stored
 // ------------------------------------------------------------
 function inputLayout(str) {
-  const size = fitSize(str || "(type…)", S.reply, PFS * 0.8);
-  return { size, y: choicesY + PFS * 0.9 };
+  const { size, lines } = wrapText(str || "(type…)", S.reply, PFS * 0.8);
+  const lh = size * 1.15;
+  return { size, y: choicesY + PFS * 0.9, lines, lh, bottom: choicesY + PFS * 0.9 + (lines.length - 1) * lh };
 }
 
 function drawInput(now) {
   if (phase !== "input") return;
   const v = secretInput.value();
-  const { size, y } = inputLayout(v);
+  const { size, y, lines, lh, bottom } = inputLayout(v);
   noStroke();
   textAlign(CENTER, CENTER);
   useWeight(S.reply);
   textSize(size);
   const typing = !IS_TOUCH || document.activeElement === secretInput.elt;
   const ph = typing ? "(type…)" : "(tap to type)";
-  if (v) { fillRGB(S.reply.color); text(v, cx, y); }
+  if (v) { fillRGB(S.reply.color); lines.forEach((ln, k) => text(ln.str, cx, y + k * lh)); }
   else { fillRGB(S.label.color, 0.7); text(ph, cx, y); }
-  // blinking cursor
+  // blinking cursor, after the last line
   if (typing && floor(now / 530) % 2 === 0) {
-    const w = v ? textWidth(v) : 0;
+    const last = v ? lines[lines.length - 1].str : "";
+    const w = v ? textWidth(last) : 0;
     fillRGB(S.reply.color);
-    rect(v ? cx + w / 2 + 3 : cx - textWidth(ph) / 2 - 6, y - size * 0.45, max(1.5, size * 0.05), size * 0.9);
+    rect(v ? cx + w / 2 + 3 : cx - textWidth(ph) / 2 - 6, bottom - size * 0.45, max(1.5, size * 0.05), size * 0.9);
   }
   doneBox = null;
   if (IS_TOUCH) {
     // a "done" button, since there's no Enter key to hint at
     if (!v.trim()) return;
     useWeight(S.choice);
-    textSize(18);
-    const w = textWidth("done") + 36, h = 38, bx = cx - w / 2, by = y + size * 0.75;
+    textSize(18 * UI);
+    const w = textWidth("done") + 36 * UI, h = 38 * UI, bx = cx - w / 2, by = bottom + size * 0.8;
     noFill();
     stroke(...S.reply.color, 200);
     strokeWeight(1.5);
@@ -878,9 +942,9 @@ function drawInput(now) {
   }
   if (S.hint.show) {
     useWeight(S.hint);
-    textSize(13);
+    textSize(13 * UI);
     fillRGB(S.hint.color, 0.8);
-    text("press enter when you're done", cx, y + size * 1.1);
+    text("press enter when you're done", cx, bottom + size * 1.1);
   }
 }
 
@@ -888,8 +952,8 @@ function submitSecret() {
   const v = secretInput.value().trim();
   if (phase !== "input" || !v) return;
   const now = millis();
-  const { size, y } = inputLayout(v);
-  suckL = lineLetters(v, size, y, "reply");
+  const { y } = inputLayout(v);
+  suckL = blockLetters(v, "reply", PFS * 0.8, y, true);
   suckL.forEach((L, k) => { L.t = now + 250 + k * 28; L.sx = L.x; L.sy = L.y; });
   tSuckEnd = now + 250 + suckL.length * 28 + 1100;
   secretInput.value(""); // the words are gone for good
@@ -991,7 +1055,7 @@ function drawQmarks(now) {
 // VOICE MESSAGE
 // ------------------------------------------------------------
 function voiceBox() {
-  const w = min(520, width - 2 * M), h = 72;
+  const w = min(520 * UI, width - 2 * M), h = 72 * UI;
   return { x: cx - w / 2, y: speechY - h / 2, w, h };
 }
 
@@ -1029,7 +1093,7 @@ function drawVoice(now) {
 
   // time
   useWeight(S.number);
-  textSize(14);
+  textSize(14 * UI);
   textAlign(RIGHT, CENTER);
   fillRGB(S.number.color);
   const sec = ceil(playing ? voiceSeconds * (1 - p) : voiceSeconds);
@@ -1037,7 +1101,7 @@ function drawVoice(now) {
 
   if (phase === "voice" && S.hint.show) {
     useWeight(S.hint);
-    textSize(13);
+    textSize(13 * UI);
     textAlign(CENTER, TOP);
     fillRGB(S.hint.color, 0.8);
     text("press to listen", cx, b.y + b.h + 12);
@@ -1421,14 +1485,14 @@ function updateKeyboardShift() {
   let target = 0;
   const vv = window.visualViewport;
   if (IS_TOUCH && vv && phase === "input" && document.activeElement === secretInput.elt) {
-    const bottom = inputLayout(secretInput.value()).y + PFS * 1.6 + 50; // text + done button
+    const bottom = inputLayout(secretInput.value()).bottom + PFS * 1.6 + 50 * UI; // text + done button
     target = constrain(bottom - (vv.height + vv.offsetTop), 0, height * 0.6);
   }
   kbShift = lerp(kbShift, target, 0.15);
 }
 
 // a small sound on/off button, phones only (laptops have the M key)
-function soundButton() { return { x: width - 34, y: height - 34, r: 22 }; }
+function soundButton() { return { x: width - 34 * UI, y: height - 34 * UI, r: 22 * UI }; }
 function overSoundButton() {
   if (!IS_TOUCH || phase === "title" || phase === "titleOut" || scareT) return false;
   const b = soundButton();
@@ -1439,6 +1503,7 @@ function drawSoundButton() {
   const b = soundButton(), c = S.hint.color, s = 0.75;
   push();
   translate(b.x, b.y);
+  scale(UI);
   noStroke();
   fill(...c, 150 * s);
   // speaker
@@ -1747,7 +1812,7 @@ function drawFieldScene(now, dt) {
   seekHintA = lerp(seekHintA, phase === "seeking" && now - tSeek > HINT_AFTER_MS ? 1 : 0, 0.03);
   if (seekHintA > 0.01 && S.hint.show) {
     useWeight(S.hint);
-    textSize(14);
+    textSize(14 * UI);
     textAlign(CENTER, TOP);
     fillRGB(S.hint.color, 0.85 * seekHintA);
     text(IS_TOUCH ? "drag through the grass, tap to look" : "move through the grass, click to look", cx, fieldSayY() + PFS * 0.75);
@@ -2013,15 +2078,15 @@ function drawTitleText(now) {
   const pulse = 0.55 + 0.45 * sin(now * 0.0025);
   noStroke();
   useWeight(S.hint);
-  textSize(15);
+  textSize(15 * UI);
   textAlign(CENTER, TOP);
   fillRGB(S.hint.color, titleTextA * pulse);
   const ty = height * 0.47 + (mH * TITLE_SCALE) / 2 + 28;
   text(IS_TOUCH ? "tap to begin" : "click to begin", cx, ty);
   if (IS_TOUCH) {
-    textSize(12);
+    textSize(12 * UI);
     fillRGB(S.hint.color, titleTextA * 0.6);
-    text("best with sound on", cx, ty + 24);
+    text("best with sound on", cx, ty + 24 * UI);
   }
 }
 
@@ -2157,7 +2222,7 @@ function drawMuteNote(now) {
   if (a <= 0) return;
   noStroke();
   useWeight(S.hint);
-  textSize(13);
+  textSize(13 * UI);
   textAlign(LEFT, BOTTOM);
   fillRGB(S.hint.color, a);
   const note = muted ? "sound off" : "sound on";
